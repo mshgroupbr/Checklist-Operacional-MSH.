@@ -2098,12 +2098,12 @@ function listaDatasRelatorio(ini, fim){
   return out;
 }
 
-async function coletarRelatorioChecklist(){
+async function coletarRelatorioChecklist(opts){
   const uk=unidadeKey(unidadeAtiva);
   const inputIni=document.getElementById('rel-data-inicio');
   const inputFim=document.getElementById('rel-data-fim');
-  const dataIni = (inputIni && inputIni.value) ? inputIni.value : dataOperacional();
-  const dataFim = (inputFim && inputFim.value) ? inputFim.value : dataIni;
+  const dataIni = (opts&&opts.ini) ? opts.ini : ((inputIni && inputIni.value) ? inputIni.value : dataOperacional());
+  const dataFim = (opts&&opts.fim) ? opts.fim : ((inputFim && inputFim.value) ? inputFim.value : dataIni);
   if(dataFim < dataIni){ showToast('⚠️ A data final não pode ser antes da inicial.'); return null; }
   const datas = listaDatasRelatorio(dataIni, dataFim);
   const turnos=['dia','noite'];
@@ -2141,7 +2141,7 @@ async function coletarRelatorioChecklist(){
       const val = valSnap.exists()?valSnap.val():{};
       const folgas = folSnap.exists()?folSnap.val():{};
       // dia sem nenhum registro (turno fechado) não entra no relatório
-      if(!Object.keys(exec).length && !Object.keys(val).length) continue;
+      if(!Object.keys(exec).length && !Object.keys(val).length && !(opts&&opts.vazios)) continue;
       const tarefas=tarefasT[turno], resp=respT[turno];
       const ids=Object.keys(tarefas).sort(function(a,b){ return (tarefas[a].ordem||0)-(tarefas[b].ordem||0); });
       const doDia={};
@@ -2381,6 +2381,36 @@ function aplicarModoTela(){
   obs.observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
   window.addEventListener('resize',function(){ clearTimeout(tmr); tmr=setTimeout(aplicarModoTela,150); });
   aplicarModoTela();
+})();
+
+/* ── Resumo do dia para o dashboard do Gestão (quem fez / quem não fez) ── */
+var _pubT=0, _pubBusy=false, _pubTimer=null;
+async function publicarResumoGestao(force){
+  try{
+    if(!googleUser || !unidadeAtiva || _pubBusy) return;
+    if(!force && Date.now()-_pubT < 60000){
+      if(!_pubTimer){ _pubTimer=setTimeout(function(){ _pubTimer=null; publicarResumoGestao(true); }, 60000-(Date.now()-_pubT)+500); }
+      return;
+    }
+    _pubBusy=true; _pubT=Date.now();
+    const data=dataOperacional();
+    const r=await coletarRelatorioChecklist({ini:data,fim:data,vazios:true});
+    if(!r) return;
+    const slug=/TEXAS/i.test(unidadeAtiva)?'texas':'cali';
+    const lista=r.linhas.map(function(c){ return {
+      nome:c.nome||c.email||'', turno:c.turno, atribuidas:c.atribuidas, concluidas:c.concluidas, percentual:c.percentual, validou:!!c.validouSelfie,
+      pendentes:(c.detalhe||[]).filter(function(d){ return !d.feita; }).map(function(d){ return d.tarefa; }).slice(0,12)
+    }; });
+    await dbMasha().ref('/gestao_checklist/'+slug+'/'+data).set({atualizadoEm:Date.now(),atualizadoPor:googleUser.nome||'',colaboradores:lista});
+  }catch(e){ console.warn('resumo para o Gestão falhou',e); }
+  finally{ _pubBusy=false; }
+}
+(function(){
+  var _tt=toggleTarefa; toggleTarefa=async function(){ var r=await _tt.apply(this,arguments); publicarResumoGestao(); return r; };
+  var _cv=confirmarValidacaoTurno; confirmarValidacaoTurno=async function(){ var r=await _cv.apply(this,arguments); publicarResumoGestao(); return r; };
+  setTimeout(publicarResumoGestao,8000);
+  setInterval(publicarResumoGestao,180000);
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden) publicarResumoGestao(); });
 })();
 </script>
 </body>
